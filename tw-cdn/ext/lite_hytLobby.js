@@ -57,8 +57,7 @@ window.__HYT_MAPS__ = {"modes":{"4队4人":["g1","g7","g13","g16"]},"titles":{"g
   //   → 网络 CDN 按需加载 (sb3 URL 版: 扩展/地图都托管在 jsDelivr, 项目文件只有几百 KB)
   const MAPS_CDNS = [
     "https://cdn.jsdelivr.net/gh/CinMnya/hyt-turbowarp@main/tw-cdn/maps/",
-    "https://raw.githubusercontent.com/CinMnya/hyt-turbowarp/main/tw-cdn/maps/",
-    "http://localhost:8000/maps2/"
+    "https://raw.githubusercontent.com/CinMnya/hyt-turbowarp/main/tw-cdn/maps/"
   ];
   let netManifest = undefined;   // undefined=未请求, false=失败, object=已取到
   async function ensureManifest() {
