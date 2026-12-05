@@ -28,6 +28,6 @@ and rendering to keep everything running smoothly.
 
 ## Project Structure
 
-- `tw-cdn/ext/` — custom extensions
-- `tw-cdn/maps/` — map data
-- `花雨庭_URL版.sb3` — the TurboWarp project file
+`tw-cdn/ext/` — custom extensions
+`tw-cdn/maps/` — map data
+`花雨庭_URL版.sb3` — the TurboWarp project file
