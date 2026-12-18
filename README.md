@@ -4,7 +4,7 @@
 
 ## 快速开始
 
-1. 用 **TurboWarp** 打开 `花雨庭大厅_积木版.sb3`（网页版或桌面版均可）。不要用 Scratch 3 官方编辑器——本项目依赖无沙箱扩展和自定义舞台尺寸。
+1. 用 **TurboWarp** 打开 `花雨庭1.0.0.sb3`（网页版或桌面版均可）。不要用 Scratch 3 官方编辑器——本项目依赖无沙箱扩展和自定义舞台尺寸。
 2. 点击绿旗，等待地图初始化完成。
 3. 点击画面锁定鼠标；`ESC` 解锁。
 4. 操作：`W A S D` 移动，鼠标移动转视角，空格跳跃，`Shift` 疾跑，`Ctrl` 潜行。
@@ -25,7 +25,7 @@
 
 ## 项目结构
 
-- `花雨庭大厅_积木版.sb3` — 成品项目（单文件，直接打开）
+- `花雨庭1.0.0.sb3` — 成品项目（单文件，直接打开）
 - `extensions/simple3D.js` — 第三方 Simple 3D 扩展（Vadik1）
 - `extensions/hytMouse.js` — 鼠标锁定/输入扩展
 - `extensions/hytMap.js` — 地图数据解压、建网格与碰撞查询扩展
@@ -46,4 +46,4 @@
 
 ## English quick start
 
-Open `花雨庭大厅_积木版.sb3` in **TurboWarp** (not Scratch 3), press the green flag, click the stage to lock the pointer, then use `WASD` + mouse (space to jump, `Shift` to sprint, `Ctrl` to sneak, `ESC` to unlock). The project is fully self-contained: extensions and map data are embedded, so no internet or CDN is required. Stage size is 640×360 (16:9).
+Open `花雨庭1.0.0.sb3` in **TurboWarp** (not Scratch 3), press the green flag, click the stage to lock the pointer, then use `WASD` + mouse (space to jump, `Shift` to sprint, `Ctrl` to sneak, `ESC` to unlock). The project is fully self-contained: extensions and map data are embedded, so no internet or CDN is required. Stage size is 640×360 (16:9).
