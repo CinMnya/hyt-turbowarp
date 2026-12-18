@@ -1,1 +1,3 @@
-tw-cdn/** -text
+*.sb3 binary
+*.js text eol=lf
+*.md text eol=lf

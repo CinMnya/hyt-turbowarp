@@ -2,6 +2,11 @@ MIT License
 
 Copyright (c) 2026 chenchenmiao
 
+This MIT license applies to the original code, blocks, and documentation of
+this project. Third-party components retain their own licenses:
+- extensions/simple3D.js: MPL-2.0 AND BSD-3-Clause (Vadik1)
+- Minecraft textures / map assets: copyright Mojang, not covered by this license
+
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
 in the Software without restriction, including without limitation the rights
