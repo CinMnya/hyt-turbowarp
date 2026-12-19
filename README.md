@@ -47,3 +47,8 @@
 ## English quick start
 
 Open `花雨庭1.0.0.sb3` in **TurboWarp** (not Scratch 3), press the green flag, click the stage to lock the pointer, then use `WASD` + mouse (space to jump, `Shift` to sprint, `Ctrl` to sneak, `ESC` to unlock). The project is fully self-contained: extensions and map data are embedded, so no internet or CDN is required. Stage size is 640×360 (16:9).
+<img width="554" height="320" alt="158244-f4e8ba26e751b2d78015de288d1744c2" src="https://github.com/user-attachments/assets/80da5723-8f50-44e6-993d-5ed93da4dda2" />
+
+<img width="563" height="320" alt="158246-bd34a542097db209224dd126bc83ffa9" src="https://github.com/user-attachments/assets/477d8db3-6bfd-40e1-8675-caab543f1eb6" />
+
+<img width="695" height="320" alt="158252-b93e20a83d8fba7a6e3fea648f247517" src="https://github.com/user-attachments/assets/30246390-6f85-4450-aae8-dd9daab92962" />
