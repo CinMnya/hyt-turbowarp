@@ -424,20 +424,21 @@
   // 81 块 × 3 层 = 243 份重复图集(~160MB VRAM, 486 次 mipmap 生成)，是建网格/渲染卡住的主因。
   let sharedTex = null;
   function initSharedTex(firstMesh) {
-    if (sharedTex || !atlasImg || !api) return;
+    if (!atlasImg || !api) return;
+    // Simple3D 的 resetEverything()（PROJECT_LOADED 时触发）或 WebGL 上下文丢失会销毁旧图集纹理。
+    // 只判断 sharedTex 非空不够：此时它指向的 GL 纹理已失效，继续复用它会让后来建好的网格绑定
+    // 已删除纹理（WebGL 忽略这次绑定，沿用上一张绑定纹理 = 手部 Steve 贴图）→ 整片青白花屏。
+    if (sharedTex && api.gl && api.gl.isTexture && !api.gl.isTexture(sharedTex.texture)) sharedTex = null;
+    if (sharedTex) return;
     const tex = new api.Texture2D(firstMesh);
     // 图集每块外扩 16px(边缘像素复制)。关闭 mipmap、只采样 base level：
     // 之前开 mip 时，掠射角(需要 >aniso 倍的各向异性)会被驱动提升 LOD，mip 块跨过 padding
     // 采到相邻 tile（草 tile 右侧是 white_wool、上方是 birch_planks）→ 草叶出现竖向白线。
-    // 现在 NEAREST + base level，各向异性 8 的多重采样最多跨 8 texel，仍在 16px padding 内，不会串色。
-    try {
-      let aniso = 8;
-      try {
-        const gl = api.gl, ext = gl.getExtension && (gl.getExtension("EXT_texture_filter_anisotropic") || gl.getExtension("WEBKIT_EXT_texture_filter_anisotropic") || gl.getExtension("MOZ_EXT_texture_filter_anisotropic"));
-        if (ext && gl.getParameter) aniso = Math.min(8, gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 1);
-      } catch (e) {}
-      tex.main.anisotropy = aniso;
-    } catch (e) {}
+    // 现在只采样 base level + NEAREST。注意 setMipmapState 定义在 Texture2D(tex) 上，
+    // TextureSide(tex.main) 没有这个方法；同时把共享纹理的 anisotropy 保持 1，
+    // 否则 setTexture → maybeRegenMipmap() 会给 768x480 非 2 次幂图集生成整条 mip 链
+    // （无谓显存，且桌面版 ANGLE 下可能与采样状态不一致）。
+    tex.anisotropy = 1;
     if (tex.setMipmapState) tex.setMipmapState(false, api.gl.NEAREST);
     tex.main.setTexture(atlasImg, atlasImg.width, atlasImg.height, api.gl.CLAMP_TO_EDGE, api.gl.NEAREST);
     sharedTex = tex;
@@ -510,7 +511,10 @@
     } catch (e) {}
   }
   function ensureArmMesh() {
-    if (armMesh || !api) return;
+    if (!api) return;
+    // Simple3D resetEverything() 会清空 api.meshes；此时旧 armMesh 已不在其中，必须重建并重传手臂贴图
+    if (armMesh && api.meshes && api.meshes.has && api.meshes.has("hyt_arm")) return;
+    armMesh = null; armTexObj = null;
     loadArmSkin();
     const mesh = new api.Mesh("hyt_arm");
     api.meshes.set("hyt_arm", mesh);
@@ -561,7 +565,9 @@
     } catch (e) {}
   }
   function ensureSplashMesh() {
-    if (splashMesh || !api) return;
+    if (!api) return;
+    if (splashMesh && api.meshes && api.meshes.has && api.meshes.has("hyt_splash")) return;
+    splashMesh = null; splashTex = null;
     loadSplashSprite();
     const mesh = new api.Mesh("hyt_splash");
     api.meshes.set("hyt_splash", mesh);
@@ -1121,12 +1127,28 @@
   // 自愈：只重建确实丢失的块，且按块返回 false 表示需要异步重建（避免同步冻结主线程）
   function rebuildMeshes() {
     if (!chunkAccs.length || !api || !atlasImg || rebuildInProgress) return;
-    if (sharedTex && api.gl && api.gl.isTexture && !api.gl.isTexture(sharedTex.texture)) sharedTex = null;
+    let lostTex = false;
+    if (sharedTex && api.gl && api.gl.isTexture && !api.gl.isTexture(sharedTex.texture)) {
+      sharedTex = null;
+      lostTex = true;
+    }
+    // 网格需要重建的两种情形：①Simple3D 的 meshes Map 里已经找不到该名字；
+    // ②网格还挂在 api.meshes 里，但它绑定的纹理不是当前有效图集（例如它是在
+    // resetEverything() 把 sharedTex 删掉之后、用失效纹理建出来的）。②是之前
+    // 面向某些方向整片花屏（采样退化成手部 Steve 皮肤）的直接原因，必须一起判定。
+    const badMesh = (n) => {
+      if (!n) return false;
+      const m = api.meshes.get(n);
+      if (!m) return true;
+      if (lostTex) return true;
+      if (!sharedTex) return true;
+      return (m.myData && m.myData.texture) !== sharedTex;
+    };
     let rebuilt = 0;
     for (let ci = 0; ci < chunkAccs.length; ci++) {
       const a = chunkAccs[ci], cm = chunkMeshes[ci];
       if (!a || !a.done || !cm) continue;
-      if ((cm.o && !api.meshes.has(cm.o)) || (cm.c && !api.meshes.has(cm.c)) || (cm.w && !api.meshes.has(cm.w))) {
+      if (badMesh(cm.o) || badMesh(cm.c) || badMesh(cm.w)) {
         commitChunk(ci); rebuilt++;
         if (rebuilt >= 4) { pendingRebuild = true; break; }   // 单帧最多补 4 块
       }
@@ -1230,27 +1252,28 @@
   }
   if(!tryHook()){const iv=setInterval(()=>{if(tryHook())clearInterval(iv);},100);setTimeout(()=>clearInterval(iv),30000);}
 
-  // ---- 高频舞台变量缓存：缓存变量对象引用而非数值，O(1) 校验，不在渲染循环遍历全表 ----
-  let varRefs = null, varRefsTarget = null, varRefsCheck = 0, varSentinelId = null, varSentinelObj = null;
+  // ---- 高频变量引用缓存：优先舞台(全局)变量；新开工程里积木/变量被放到角色上时，
+  // 也能从各角色变量兜底找到 px/py/pz/yaw/pitch/fov/视距，避免“积木一样却加载不出大厅”。
+  // 每 1 秒重建一次映射，避免逐帧分配。
+  let varRefs = null, varRefsTarget = null, varRefsCheck = 0;
   function getVarRefs() {
-    const v = getVM(), st = v && v.runtime && v.runtime.getTargetForStage();
+    const v = getVM(), rt = v && v.runtime, st = rt && rt.getTargetForStage();
     if (!st || !st.variables) return null;
     const now = Date.now();
-    if (varRefs && varRefsTarget === st) {
-      // O(1) 哨兵校验：变量被删除/重建/换舞台时哨兵对象会变化，立即重建缓存
-      const ok = (!varSentinelId || st.variables[varSentinelId] === varSentinelObj);
-      if (ok && (PERF.CACHE_VARS || now - varRefsCheck < 1000)) return varRefs;
-    }
+    if (varRefs && varRefsTarget === st && (now - varRefsCheck < 1000)) return varRefs;
     const m = {};
-    let sid = null, sobj = null;
-    for (const k in st.variables) {
-      const q = st.variables[k];
-      if (!q || !q.name) continue;
-      if (!(q.name in m)) m[q.name] = q;
-      if (sid === null) { sid = k; sobj = q; }
+    const add = (t) => {
+      if (!t || !t.variables) return;
+      for (const k in t.variables) {
+        const q = t.variables[k];
+        if (q && q.name && !(q.name in m)) m[q.name] = q;
+      }
+    };
+    add(st);   // 舞台全局变量优先
+    if (rt && rt.targets) {
+      for (const t of rt.targets) if (t && t !== st) add(t);
     }
     varRefs = m; varRefsTarget = st; varRefsCheck = now;
-    varSentinelId = sid; varSentinelObj = sobj;
     return m;
   }
 
@@ -1560,6 +1583,7 @@
       }
       const util=utilCache||(utilCache={target:v.runtime.getTargetForStage()});
       const m=getVarRefs();
+      const hasCamVars = !!(m && m.px && m.py && m.pz && m.yaw);
       let px=NaN,py=NaN,pz=NaN,yaw=NaN,pitch=0,fov=70,R=128;
       try{
         if(m){
@@ -1572,10 +1596,20 @@
           if(m["视距"]){ const rv=+m["视距"].value; if(rv>=16)R=rv; }
         }
       }catch(e){}
-      // 摄像机数据异常时使用最近一次有效值；从未有效则跳过地图（不再因可见列表为空而绘制全图）
-      if(!(isFinite(px)&&isFinite(py)&&isFinite(pz)&&isFinite(yaw))){
-        if(!lastCamValid) return;
-        px=lastCam[0]; py=lastCam[1]; pz=lastCam[2]; yaw=lastCam[3]; pitch=lastCam[4]; fov=lastCam[5];
+      // 新开工程里积木若没带上变量初始化（变量缺失或还是默认空值 0），相机会落在 (0,0,0)，
+      // 画面只剩清屏天空色。这里：优先用最近一次有效相机；从未有效则退回大厅默认出生视角，
+      // 保证「同样积木+同样扩展」的新工程也能看到大厅（积木给出有效相机变量后立即覆盖）。
+      const camMissing = !(isFinite(px)&&isFinite(py)&&isFinite(pz)&&isFinite(yaw)) ||
+                         (!hasCamVars) || (px===0 && py===0 && pz===0);
+      if(camMissing){
+        if(lastCamValid){
+          px=lastCam[0]; py=lastCam[1]; pz=lastCam[2]; yaw=lastCam[3]; pitch=lastCam[4]; fov=lastCam[5];
+        } else {
+          px=58.5; py=70.62; pz=7.5; yaw=270.4; pitch=0; fov=70;
+          lastCam[0]=px; lastCam[1]=py; lastCam[2]=pz; lastCam[3]=yaw; lastCam[4]=pitch; lastCam[5]=fov;
+          lastCamValid=true;
+          if(!globalThis.__hytCamFallback){ globalThis.__hytCamFallback=true; try{console.warn("[hytVoxelRender] 未找到有效相机变量，已使用大厅默认出生视角");}catch(e){} }
+        }
       } else {
         lastCam[0]=px; lastCam[1]=py; lastCam[2]=pz; lastCam[3]=yaw; lastCam[4]=pitch; lastCam[5]=fov;
         lastCamValid=true;

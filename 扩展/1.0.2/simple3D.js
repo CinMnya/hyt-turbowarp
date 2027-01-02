@@ -438,6 +438,7 @@
       this.update();
     }
     bindTexture() {
+      currentTexture = null;
       gl.bindTexture(this.target, this.texture);
     }
     update() {
@@ -450,6 +451,7 @@
         minFilter =
           lookup[+(this.filter == gl.LINEAR)][+(this.mipFilter == gl.LINEAR)];
       }
+      currentTexture = null;
       gl.bindTexture(this.target, this.texture);
       gl.texParameteri(this.target, gl.TEXTURE_WRAP_S, this.wrap);
       gl.texParameteri(this.target, gl.TEXTURE_WRAP_T, this.wrap);
@@ -485,6 +487,7 @@
     setAnisotropy(value) {
       if (!ext_af) return;
       this.anisotropy = value;
+      currentTexture = null;
       gl.bindTexture(this.target, this.texture);
       this.maybeRegenMipmap();
       gl.texParameterf(this.target, ext_af.TEXTURE_MAX_ANISOTROPY_EXT, value);
@@ -694,8 +697,15 @@
       this.uploadUsage = gl.STATIC_DRAW;
       this.dependants = new Set();
       this.dependencies = new Set();
+      this._vaos = null;   // WebGL2 VAO 缓存（按 program 隔离，缓冲区变化时作废）
+    }
+    _clearVAOs() {
+      if (!this._vaos) return;
+      try { for (const vao of this._vaos.values()) gl.deleteVertexArray(vao); } catch (e) {}
+      this._vaos = null;
     }
     update() {
+      this._clearVAOs();
       const buffers = {};
       const data = {};
       for (const otherMesh of this.dependencies) {
@@ -753,6 +763,7 @@
       return this.estimateListVRAM() + this.estimateTextureVRAM();
     }
     destroy() {
+      this._clearVAOs();
       for (let name in this.myBuffers) {
         this.myBuffers[name].destroy();
       }
@@ -1058,6 +1069,7 @@
       super(id, renderer);
       const gl = renderer.gl;
       const texture = gl.createTexture();
+      currentTexture = null;
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -1083,6 +1095,7 @@
     updateContent() {
       const gl = this._renderer.gl;
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+      currentTexture = null;   // 与 Simple3D 共享 Scratch renderer 的 GL 上下文：外部绑定必须使缓存失效
       gl.bindTexture(gl.TEXTURE_2D, this._texture);
       gl.texImage2D(
         gl.TEXTURE_2D,
@@ -1248,6 +1261,12 @@ in vec2 a_instanceUV;
 #ifdef INSTANCE_UVS
 in vec4 a_instanceUV;
 #endif
+// 花雨庭图集局部重复 UV：贪心合并的平整表面用局部块坐标(0..N)采样同一 tile，避免图集串色/拉伸
+#ifdef HYT_ATLAS_REPEAT
+in vec4 a_tileRect;
+INTERPOLATION out vec2 v_hytLocalUv;
+INTERPOLATION out vec4 v_hytTileRect;
+#endif
 
 INTERPOLATION out vec4 v_color;
 #ifdef TEXTURES
@@ -1359,6 +1378,10 @@ void main() {
 #ifdef TEXTURES
   v_uv = uv;
 #endif
+#ifdef HYT_ATLAS_REPEAT
+  v_hytLocalUv = uv;
+  v_hytTileRect = a_tileRect;
+#endif
 #ifdef FOG_IN_VIEW_SPACE
   v_viewpos = view.xyz;
 #endif
@@ -1393,6 +1416,10 @@ INTERPOLATION in vec3 v_uv;
 #endif
 #endif
 INTERPOLATION in vec3 v_viewpos;
+#ifdef HYT_ATLAS_REPEAT
+INTERPOLATION in vec2 v_hytLocalUv;
+INTERPOLATION in vec4 v_hytTileRect;
+#endif
 
 out vec4 outColor;
 
@@ -1411,7 +1438,21 @@ uniform float u_alpha_threshold;
 
 void main() {
 #ifdef TEXTURES
+#ifdef HYT_ATLAS_REPEAT
+  vec4 color;
+  if (v_hytTileRect.z > 0.0) {
+    // 贪心合并面：局部块坐标按 tile 尺寸重复；dFdx/dFdy 用连续坐标，fract 接缝处 mip 层级不跳变
+    vec2 local = fract(v_hytLocalUv);
+    vec2 atlasUv = v_hytTileRect.xy + local * v_hytTileRect.zw;
+    vec2 ddx = dFdx(v_hytLocalUv) * v_hytTileRect.zw;
+    vec2 ddy = dFdy(v_hytLocalUv) * v_hytTileRect.zw;
+    color = textureGrad(u_texture, atlasUv, ddx, ddy);
+  } else {
+    color = texture(u_texture, v_uv);
+  }
+#else
   vec4 color = texture(u_texture, v_uv);
+#endif
   color.rgb /= color.a;
 #else
   vec4 color = vec4(1);
@@ -1476,6 +1517,7 @@ void main() {
       return {};
     }
     gl.useProgram(program);
+    currentProgram = null;   // 编译期切换程序会使本地程序缓存失效
     const aloc = {};
     const numAttribs = gl.getProgramParameter(program, gl.ACTIVE_ATTRIBUTES);
     for (let i = 0; i < numAttribs; i++) {
@@ -1513,6 +1555,7 @@ void main() {
   }
   function getDefaultTexture() {
     const texture = gl.createTexture();
+    currentTexture = null;
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
@@ -1523,6 +1566,7 @@ void main() {
     image.src =
       "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQBAMAAADt3eJSAAABg2lDQ1BJQ0MgcHJvZmlsZQAAKJF9kT1Iw1AUhU9TpUUqDnYQcchQneyiIo61FYpQIdQKrTqYvPQPmjQkKS6OgmvBwZ/FqoOLs64OroIg+APi7OCk6CIl3pcUWsT44PI+znvncN99gNCqMc3qSwCabpvZdFLMF1bF0CsEhAGqmMwsY16SMvBdX/cI8P0uzrP87/25BtWixYCASJxghmkTbxDPbtoG533iKKvIKvE58aRJDRI/cl3x+I1z2WWBZ0bNXDZFHCUWyz2s9DCrmBrxDHFM1XTKF/Ieq5y3OGu1Buv0yV8YKeory1ynGkMai1iCBBEKGqiiBhtx2nVSLGTpPOnjH3X9ErkUclXByLGAOjTIrh/8D37P1ipNT3lJkSTQ/+I4H+NAaBdoNx3n+9hx2idA8Bm40rv+eguY+yS92dViR8DQNnBx3dWUPeByBxh5MmRTdqUglVAqAe9n9E0FYPgWGFjz5tY5x+kDkKNZZW6Ag0NgokzZ6z7vDvfO7d87nfn9ACRZcoedT/mXAAAAGFBMVEVtbW11dXVtbf+EhIT/bW2goKBt/21t//8Qh6V7AAAACXBIWXMAABhMAAAYdAGfqEAgAAAAB3RJTUUH6AIIAA4YBFj9GAAAABl0RVh0Q29tbWVudABDcmVhdGVkIHdpdGggR0lNUFeBDhcAAABjSURBVAjXPctBDkAwFIThqdey91ygnIAoa9EzcIBGLyDS69MW/26+ZIAvZYwhZkbpNy/saKGOyUjmFeQ2J5Z+SUJNFi+TfK+/uKJCtENbhT2gYO7UNT+ie03nfoLqV4os4X/dFf0TKILDS0AAAAAASUVORK5CYII=";
     image.onload = function () {
+      currentTexture = null;
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.texImage2D(
         gl.TEXTURE_2D,
@@ -1691,6 +1735,7 @@ void main() {
     if (!mesh || !value) return;
     if (value.length % size !== 0) return;
     if (mesh.uploadOffset < 0) {
+      if (mesh._clearVAOs) mesh._clearVAOs();
       const buffer =
         mesh.myBuffers[name] ?? (mesh.myBuffers[name] = new Buffer(type));
       gl.bindBuffer(target, buffer.buffer);
@@ -1846,6 +1891,10 @@ void main() {
   let ext_smi;
   let ext_md;
   let texture;
+  // WebGL 状态缓存必须在 initGlContext() 前声明：getDefaultTexture() 会写 currentTexture
+  let currentProgram = null;
+  let currentTexture = null;
+  let hytStateCache = true;   // 调试开关 enableStateCache 对应：false 时逐次强制设置 uniform
   initGlContext();
   // prettier-ignore
   const Blendings = {
@@ -1977,6 +2026,8 @@ void main() {
     currentBlendingProps = [null, null, null, null, null, null];
     currentCulling = 0;
     currentCullingProps = [null, null];
+    currentProgram = null;
+    currentTexture = null;
     lastTextMeasurement = null;
     canvasDirty = true;
     renderer.dirty = true;
@@ -3228,11 +3279,11 @@ void main() {
         }
         if (length == -1) return;
 
-        // TODO: keep list of per mesh flags, list of global flags, and simply concatenate them here
         let flags = [];
         if (mesh.buffers.colors) flags.push("COLORS");
         if (mesh.buffers.texCoords)
           flags.push(`TEXTURES ${mesh.buffers.texCoords.size}`);
+        if (mesh.buffers.hytTileRect) flags.push("HYT_ATLAS_REPEAT");
         if (fogEnabled) {
           flags.push("FOG");
           if (fogSpace == "view space") flags.push("FOG_IN_VIEW_SPACE");
@@ -3268,9 +3319,21 @@ void main() {
           );
         const program = programs.get(flags);
         if (!program.program) return;
+        // 与 Scratch renderer 共享 WebGL 上下文：Scratch 每帧会切换自己的 program/texture，
+        // 因此 program/texture 不能跨帧缓存，必须每次 drawMesh 显式绑定（仅保留 VAO 与 uniform 缓存）
+        currentProgram = program.program;
         gl.useProgram(program.program);
 
-        // TODO: replace the following slow monstrosity with fast VAOs
+        // WebGL2 VAO 缓存：相同 mesh+program 的顶点属性绑定只建立一次，后续每帧一次 bindVertexArray
+        let vao = mesh._vaos && mesh._vaos.get(program.program);
+        if (vao) {
+          gl.bindVertexArray(vao);
+        } else {
+          if (!mesh._vaos) mesh._vaos = new Map();
+          vao = gl.createVertexArray();
+          mesh._vaos.set(program.program, vao);
+          gl.bindVertexArray(vao);
+
         if (mesh.buffers.indices) {
           gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.buffers.indices.buffer);
         }
@@ -3419,6 +3482,19 @@ void main() {
           );
           gl.vertexAttribDivisor(program.aloc.a_instanceUV, 1);
         }
+        if (mesh.buffers.hytTileRect && program.aloc.a_tileRect !== undefined && program.aloc.a_tileRect >= 0) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffers.hytTileRect.buffer);
+          gl.enableVertexAttribArray(program.aloc.a_tileRect);
+          gl.vertexAttribPointer(
+            program.aloc.a_tileRect,
+            mesh.buffers.hytTileRect.size,
+            gl.FLOAT,
+            false,
+            0,
+            0
+          );
+        }
+        } // end VAO creation
 
         const blending = mesh.data.blending ?? "default";
         if (blending !== currentBlending) {
@@ -3456,20 +3532,36 @@ void main() {
 
         if (mesh.buffers.texCoords) {
           gl.activeTexture(gl.TEXTURE0);
-          gl.bindTexture(
-            mesh.data.texture?.target ?? gl.TEXTURE_2D,
-            mesh.data.texture?.texture ?? texture
-          );
-          gl.uniform1i(program.uloc.u_texture, 0);
+          const wantedTex = mesh.data.texture?.texture ?? texture;
+          currentTexture = wantedTex;
+          gl.bindTexture(mesh.data.texture?.target ?? gl.TEXTURE_2D, wantedTex);
+          if (!hytStateCache || program._texUnit !== 0) {
+            gl.uniform1i(program.uloc.u_texture, 0);
+            program._texUnit = 0;
+          }
         }
 
-        gl.uniform4fv(program.uloc.u_color_mul, colorMultiplier);
-        gl.uniform4fv(program.uloc.u_color_add, colorAdder);
+        if (!hytStateCache || program._lastMul !== colorMultiplier) {
+          program._lastMul = colorMultiplier;
+          gl.uniform4fv(program.uloc.u_color_mul, colorMultiplier);
+        }
+        if (!hytStateCache || program._lastAdd !== colorAdder) {
+          program._lastAdd = colorAdder;
+          gl.uniform4fv(program.uloc.u_color_add, colorAdder);
+        }
         if (fogEnabled) {
-          gl.uniform3fv(program.uloc.u_fog_color, fogColor);
-          gl.uniform2fv(program.uloc.u_fog_dist, fogDistance);
-          if (fogPosition)
+          if (!hytStateCache || program._lastFogCol !== fogColor) {
+            program._lastFogCol = fogColor;
+            gl.uniform3fv(program.uloc.u_fog_color, fogColor);
+          }
+          if (!hytStateCache || program._lastFogDist !== fogDistance) {
+            program._lastFogDist = fogDistance;
+            gl.uniform2fv(program.uloc.u_fog_dist, fogDistance);
+          }
+          if (fogPosition && (!hytStateCache || program._lastFogPos !== fogPosition)) {
+            program._lastFogPos = fogPosition;
             gl.uniform3fv(program.uloc.u_fog_position, fogPosition);
+          }
         }
         if (mesh.data.alphaTest > 0) {
           gl.uniform1f(program.uloc.u_alpha_threshold, mesh.data.alphaTest);
@@ -3492,17 +3584,18 @@ void main() {
           gl.uniform2fv(program.uloc.u_uvOffset, mesh.data.uvOffset);
         }
 
-        gl.uniformMatrix4fv(
-          program.uloc.u_projection,
-          false,
-          transforms.viewToProjected
-        );
-        gl.uniformMatrix4fv(program.uloc.u_view, false, transforms.worldToView);
-        gl.uniformMatrix4fv(
-          program.uloc.u_model,
-          false,
-          transforms.modelToWorld
-        );
+        if (!hytStateCache || program._lastProj !== transforms.viewToProjected) {
+          program._lastProj = transforms.viewToProjected;
+          gl.uniformMatrix4fv(program.uloc.u_projection, false, transforms.viewToProjected);
+        }
+        if (!hytStateCache || program._lastView !== transforms.worldToView) {
+          program._lastView = transforms.worldToView;
+          gl.uniformMatrix4fv(program.uloc.u_view, false, transforms.worldToView);
+        }
+        if (!hytStateCache || program._lastModel !== transforms.modelToWorld) {
+          program._lastModel = transforms.modelToWorld;
+          gl.uniformMatrix4fv(program.uloc.u_model, false, transforms.modelToWorld);
+        }
 
         if (
           mesh.data.drawRanges &&
@@ -3665,6 +3758,9 @@ void main() {
             }
           }
         }
+
+        // 恢复默认 VAO，避免影响同上下文的其它渲染器/外部 GL 代码
+        gl.bindVertexArray(null);
 
         if (currentRenderTarget === canvasRenderTarget) {
           canvasDirty = true; // Telling extension to update texture
@@ -5083,6 +5179,27 @@ void main() {
       },
     },
     {
+      // 用可见积木固定 TurboWarp 舞台尺寸与帧率：等价于官方 _twconfig_ 的 width/height/framerate，
+      // 但不需要黄色配置注释（注释会把编辑器视口拉走，且用户要求不显示标签）。
+      opcode: "setStageConfig",
+      blockType: BlockType.COMMAND,
+      text: "set stage width [W] height [H] fps [FPS]",
+      arguments: {
+        W: { type: ArgumentType.NUMBER, defaultValue: 640 },
+        H: { type: ArgumentType.NUMBER, defaultValue: 360 },
+        FPS: { type: ArgumentType.NUMBER, defaultValue: 60 },
+      },
+      def: function ({ W, H, FPS }) {
+        const w = clamp(Math.round(Cast.toNumber(W)), 64, 4096);
+        const h = clamp(Math.round(Cast.toNumber(H)), 64, 4096);
+        const fps = clamp(Cast.toNumber(FPS), 1, 250);
+        if (vm.setStageSize) vm.setStageSize(w, h);
+        else runtime.setStageSize(w, h);
+        if (vm.setFramerate) vm.setFramerate(fps);
+        else runtime.setFramerate(fps);
+      },
+    },
+    {
       opcode: "clearCanvasSize",
       blockType: BlockType.COMMAND,
       text: "clear canvas [SIZE]",
@@ -5543,6 +5660,60 @@ void main() {
   }
   gl.__proto__ = ogl; //*/
 
+  // 轻量 WebGL 资源生命周期统计：仅包装 create/delete/bufferData，不做 gl.finish/getError/getParameter
+  const glRes = {
+    activeBuffers:0, activeTextures:0, activePrograms:0, activeVAOs:0,
+    activeFramebuffers:0, activeRenderbuffers:0, activeShaders:0,
+    buffersCreatedPerSecond:0, buffersDeletedPerSecond:0, bufferUploadBytesPerSecond:0,
+    _created:0, _deleted:0, _bytes:0, _lastT:Date.now(),
+  };
+  for (const [fn, key, mode] of [
+    ["createBuffer","activeBuffers",1],["deleteBuffer","activeBuffers",-1],
+    ["createTexture","activeTextures",1],["deleteTexture","activeTextures",-1],
+    ["createProgram","activePrograms",1],["deleteProgram","activePrograms",-1],
+    ["createVertexArray","activeVAOs",1],["deleteVertexArray","activeVAOs",-1],
+    ["createFramebuffer","activeFramebuffers",1],["deleteFramebuffer","activeFramebuffers",-1],
+    ["createRenderbuffer","activeRenderbuffers",1],["deleteRenderbuffer","activeRenderbuffers",-1],
+    ["createShader","activeShaders",1],["deleteShader","activeShaders",-1],
+  ]) {
+    const orig = gl[fn];
+    if (typeof orig === "function") {
+      gl[fn] = function (...args) {
+        glRes[key] = Math.max(0, glRes[key] + mode);
+        if (mode > 0) glRes._created++; else glRes._deleted++;
+        return orig.apply(this, args);
+      };
+    }
+  }
+  for (const fn of ["bufferData","bufferSubData"]) {
+    const orig = gl[fn];
+    if (typeof orig === "function") {
+      gl[fn] = function (...args) {
+        const v = args[args.length - 1];
+        if (v && v.byteLength) glRes._bytes += v.byteLength;
+        return orig.apply(this, args);
+      };
+    }
+  }
+  function getGLResourceStats() {
+    const now = Date.now(), dt = Math.max(1, now - glRes._lastT) / 1000;
+    glRes.buffersCreatedPerSecond = +(glRes._created / dt).toFixed(1);
+    glRes.buffersDeletedPerSecond = +(glRes._deleted / dt).toFixed(1);
+    glRes.bufferUploadBytesPerSecond = Math.round(glRes._bytes / dt);
+    glRes._created = 0; glRes._deleted = 0; glRes._bytes = 0; glRes._lastT = now;
+    let estimatedGPUMemory = 0;
+    for (const m of meshes.values()) if (m.estimateVRAM) estimatedGPUMemory += m.estimateVRAM();
+    return {
+      activeBuffers:glRes.activeBuffers, activeTextures:glRes.activeTextures,
+      activePrograms:glRes.activePrograms, activeVAOs:glRes.activeVAOs,
+      activeFramebuffers:glRes.activeFramebuffers, activeRenderbuffers:glRes.activeRenderbuffers,
+      activeShaders:glRes.activeShaders, estimatedGPUMemory,
+      buffersCreatedPerSecond:glRes.buffersCreatedPerSecond,
+      buffersDeletedPerSecond:glRes.buffersDeletedPerSecond,
+      bufferUploadBytesPerSecond:glRes.bufferUploadBytesPerSecond,
+    };
+  }
+
   let warningShown = false;
   publicApi.i_will_not_ask_for_help_when_these_break = () => {
     if (!warningShown) {
@@ -5595,6 +5766,13 @@ void main() {
       extInfo,
       Extension,
       Blendings,
+      setHytStateCache: (v) => {
+        hytStateCache = !!v;
+        currentProgram = null;
+        currentTexture = null;
+      },
+      getHytStateCache: () => hytStateCache,
+      getGLResourceStats,
     };
   };
 
